@@ -351,11 +351,12 @@
               <button class="btn2 no-print" id="desctipo" onclick="toggleDescTipo()" style="padding:2px 7px;font-size:11px;margin-left:4px">B/.</button>
               <input class="fld num no-print" id="descuento" type="number" min="0" step="0.01" value="0" oninput="recalc()" style="width:58px;text-align:right;border-bottom:1px solid var(--linea)"></span>
             <b id="t_desc">- B/. 0.00</b></div>
-          <div class="tr"><span>ITBMS (7%)</span><b id="t_itbms">B/. 0.00</b></div>
+          <div class="tr" id="itbmsrow"><span id="itbmslbl">ITBMS (7%)</span><b id="t_itbms">B/. 0.00</b></div>
           <div class="total impact" style="display:flex;justify-content:space-between">
             <span>TOTAL</span><span id="t_total">B/. 0.00</span>
           </div>
           <button class="btn2 no-print" id="btndesc" onclick="toggleDescuento()" style="margin-top:8px;width:100%">＋ Agregar descuento</button>
+          <button class="btn2 no-print" id="btnitbms" onclick="toggleItbms()" style="margin-top:6px;width:100%">🏛 Marcar exento de ITBMS</button>
         </div>
       </div>
 
@@ -408,7 +409,7 @@
 const SB_URL='https://rrnaziahkwatybudapqj.supabase.co';
 const SB_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJybmF6aWFoa3dhdHlidWRhcHFqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODY4MzU0MjksImV4cCI6MjEwMjQxMTQyOX0.zQSABDEtuk3owEaImLfixVEnKzisoO8II65DkFA5SRI';
 const sb = window.supabase.createClient(SB_URL, SB_KEY, {auth:{persistSession:true,detectSessionInUrl:true,autoRefreshToken:true}});
-let uid=null, cacheClientes={}, descTipo='monto', todasCotizaciones=[];
+let uid=null, cacheClientes={}, descTipo='monto', itbmsActivo=true, todasCotizaciones=[];
 
 const money=n=>'B/. '+(Number(n)||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const esc=s=>String(s).replace(/"/g,'&quot;').replace(/</g,'&lt;');
@@ -500,7 +501,7 @@ function calcular(){
   const dv=parseFloat(val('descuento'))||0;
   const descAmount=activo?(descTipo==='porcentaje'?sub*dv/100:dv):0;
   const base=Math.max(0, sub-descAmount);
-  const itbms=base*0.07;
+  const itbms=itbmsActivo?base*0.07:0;
   return {sub,descAmount,itbms,total:base+itbms};
 }
 function recalc(){
@@ -516,8 +517,14 @@ function recalc(){
   document.getElementById('t_sub').textContent=money(r.sub);
   document.getElementById('t_desc').textContent='- '+money(r.descAmount);
   document.getElementById('descpct').textContent=(activo&&descTipo==='porcentaje')?(' ('+dv+'%)'):'';
+  document.getElementById('itbmslbl').textContent=itbmsActivo?'ITBMS (7%)':'ITBMS (Exento)';
   document.getElementById('t_itbms').textContent=money(r.itbms);
   document.getElementById('t_total').textContent=money(r.total);
+}
+function toggleItbms(){
+  itbmsActivo=!itbmsActivo;
+  document.getElementById('btnitbms').textContent=itbmsActivo?'🏛 Marcar exento de ITBMS':'↩ Aplicar ITBMS (7%)';
+  recalc();
 }
 function toggleDescuento(){
   const row=document.getElementById('descrow');
@@ -544,7 +551,7 @@ function datos(){
     nota:document.getElementById('nota').value,
     terms:document.getElementById('terms').innerHTML,
     descuento:(document.getElementById('descrow').style.display!=='none')?(parseFloat(val('descuento'))||0):0,
-    descuento_tipo:descTipo, estado:val('estado'), total:calcular().total,
+    descuento_tipo:descTipo, itbms_activo:itbmsActivo, estado:val('estado'), total:calcular().total,
     items
   };
 }
@@ -555,7 +562,7 @@ async function guardar(){
   const {error}=await sb.from('cotizaciones').upsert({
     user_id:uid,num:d.num,fecha:d.fecha,empresa:d.empresa,tel:d.tel,contacto:d.contacto,
     correo:d.correo,nota:d.nota,terms:d.terms,descuento:d.descuento,descuento_tipo:d.descuento_tipo,
-    estado:d.estado,total:d.total,items:d.items,updated_at:new Date().toISOString()
+    itbms_activo:d.itbms_activo,estado:d.estado,total:d.total,items:d.items,updated_at:new Date().toISOString()
   },{onConflict:'user_id,num'});
   if(error){toast('Error al guardar: '+error.message);return false;}
   await autoGuardarCliente();
@@ -596,6 +603,8 @@ async function cargar(num){
   else{document.getElementById('descrow').style.display='none';document.getElementById('btndesc').textContent='＋ Agregar descuento';set('descuento','0');}
   descTipo=data.descuento_tipo||'monto';
   document.getElementById('desctipo').textContent=descTipo==='porcentaje'?'%':'B/.';
+  itbmsActivo=data.itbms_activo!==false;
+  document.getElementById('btnitbms').textContent=itbmsActivo?'🏛 Marcar exento de ITBMS':'↩ Aplicar ITBMS (7%)';
   set('estado',data.estado||'borrador');
   recalc();
 }
@@ -660,7 +669,8 @@ async function enviarWhatsApp(){
   msg+=`--------------------------------\n`+(lineas.length?lineas.join('\n'):'(sin ítems)')+'\n';
   msg+=`--------------------------------\nSubtotal: ${money(r.sub)}\n`;
   if(r.descAmount>0)msg+=`Descuento: - ${money(r.descAmount)}\n`;
-  msg+=`ITBMS (7%): ${money(r.itbms)}\n*TOTAL: ${money(r.total)}*\n\n`;
+  msg+=itbmsActivo?`ITBMS (7%): ${money(r.itbms)}\n`:`ITBMS: Exento\n`;
+  msg+=`*TOTAL: ${money(r.total)}*\n\n`;
   msg+=`Validez 15 días. Forma de pago: 50% adelanto, 50% contra entrega.\nSP MEDIA · Producción Audiovisual · +507 6444-8061`;
   await guardar();
   window.open('https://wa.me/'+telWhats(d.tel)+'?text='+encodeURIComponent(msg),'_blank');
@@ -773,6 +783,7 @@ async function nueva(){
   document.getElementById('btndesc').textContent='＋ Agregar descuento';
   set('descuento','0');
   descTipo='monto'; document.getElementById('desctipo').textContent='B/.';
+  itbmsActivo=true; document.getElementById('btnitbms').textContent='🏛 Marcar exento de ITBMS';
   set('estado','borrador');
   recalc();
 }
